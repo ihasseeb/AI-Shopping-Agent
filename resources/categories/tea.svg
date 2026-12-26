@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#e9f1dc"/><stop offset="1" stop-color="#c8d8ae"/></linearGradient>
+    <linearGradient id="cup" x2="1"><stop stop-color="#fffdf3"/><stop offset="1" stop-color="#d9e2c6"/></linearGradient>
+    <filter id="shadow" x="-.4" y="-.4" width="1.8" height="2"><feDropShadow dx="0" dy="13" stdDeviation="10" flood-color="#526041" flood-opacity=".2"/></filter>
+  </defs>
+  <rect width="640" height="360" rx="28" fill="url(#bg)"/>
+  <circle cx="499" cy="75" r="91" fill="#fff" opacity=".24"/>
+  <path d="M0 284c109-45 208 20 321-6s215-67 319-5v87H0z" fill="#b5c69a" opacity=".4"/>
+  <g filter="url(#shadow)">
+    <ellipse cx="312" cy="299" rx="159" ry="26" fill="#89966e" opacity=".3"/>
+    <path d="M206 170h199v77c0 50-42 86-100 86s-99-36-99-86z" fill="url(#cup)" stroke="#fff" stroke-width="8"/>
+    <path d="M405 191h26c46 0 46 72 0 72h-29" fill="none" stroke="#faf9ed" stroke-width="17"/>
+    <path d="M220 185h171v44H220z" fill="#8f693e"/>
+    <ellipse cx="305" cy="185" rx="85" ry="19" fill="#725133"/>
+    <ellipse cx="305" cy="184" rx="69" ry="13" fill="#9e7547"/>
+    <path d="M305 117c-19-20-12-37 7-51 17 19 16 35-7 51zm-23 4c-24-9-27-27-16-48 24 10 31 26 16 48zm45 1c-2-26 12-38 36-37 1 26-11 40-36 37z" fill="#7e9851"/>
+    <path d="M305 128c2-29 9-44 25-57" fill="none" stroke="#5e7b40" stroke-width="4"/>
+  </g>
+</svg>

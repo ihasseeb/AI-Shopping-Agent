@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#fff5dc"/><stop offset="1" stop-color="#ead09a"/></linearGradient>
+    <linearGradient id="glass" x2="1"><stop stop-color="#b86914" stop-opacity=".85"/><stop offset=".48" stop-color="#f6b52c" stop-opacity=".94"/><stop offset="1" stop-color="#b15b10" stop-opacity=".88"/></linearGradient>
+    <filter id="shadow" x="-.4" y="-.4" width="1.8" height="2"><feDropShadow dx="0" dy="13" stdDeviation="10" flood-color="#795019" flood-opacity=".2"/></filter>
+  </defs>
+  <rect width="640" height="360" rx="28" fill="url(#bg)"/>
+  <circle cx="500" cy="72" r="95" fill="#fff" opacity=".22"/>
+  <path d="M0 282c106-47 168 20 279-8s221-76 361-8v94H0z" fill="#d3b87c" opacity=".32"/>
+  <g filter="url(#shadow)">
+    <path d="M268 119h104l14 27c5 10 29 22 29 47v88c0 20-16 36-36 36H261c-20 0-36-16-36-36v-88c0-25 24-37 29-47z" fill="#fff8e9" opacity=".55" stroke="#fff" stroke-width="8"/>
+    <path d="M237 198c36-15 126-17 172 0v83c0 17-13 30-30 30h-112c-17 0-30-13-30-30z" fill="url(#glass)"/>
+    <path d="M264 121h112v23H264z" rx="6" fill="#9d6835"/>
+    <path d="M256 143h128l-10 18H266z" fill="#c18a4a"/>
+    <path d="M260 190c34-12 121-12 126 0" fill="none" stroke="#fff1ba" stroke-width="7" opacity=".7"/>
+    <path d="M288 223c-5 24-4 49 2 72" fill="none" stroke="#ffedbb" stroke-width="8" opacity=".35" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(397 48) rotate(24)">
+    <rect x="0" y="0" width="19" height="105" rx="9" fill="#b77925"/>
+    <path d="M-20 9h60l-10 57c-2 12-38 12-40 0z" fill="#d99939"/>
+    <path d="M-12 24h44" stroke="#f8d48d" stroke-width="5" opacity=".75"/>
+  </g>
+</svg>

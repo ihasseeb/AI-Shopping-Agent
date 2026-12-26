@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import sqlite3
+import sys
 from typing import Optional
 
 from dotenv import load_dotenv
@@ -16,8 +17,9 @@ load_dotenv()
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "store.db")
 
-llm = ChatGroq(model="qwen/qwen3-32b", temperature=0)
-vision_llm = ChatGroq(model="meta-llama/llama-4-scout-17b-16e-instruct", temperature=0)
+llm = ChatGroq(model="qwen/qwen3.8-27b", temperature=0, max_tokens=800)
+vision_model = os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct")
+vision_llm = ChatGroq(model=vision_model, temperature=0, max_tokens=300)
 
 
 # ---------------------------------------------------------------------------
@@ -38,9 +40,9 @@ def search_products(query: str, max_price: Optional[float] = None, is_organic: O
     sql = "SELECT id, name, category, price, description, is_organic FROM products WHERE 1=1"
     params: list = []
 
-    if query:
+    for term in query.split():
         sql += " AND (name LIKE ? OR description LIKE ? OR category LIKE ?)"
-        like = f"%{query}%"
+        like = f"%{term}%"
         params.extend([like, like, like])
 
     if max_price is not None:
@@ -77,6 +79,109 @@ def get_rating(product_id: int) -> str:
     """
     result = get_product_rating(product_id)
     return json.dumps(result)
+
+
+def ensure_order_schema(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS order_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ordered_at TEXT NOT NULL DEFAULT (datetime('now')),
+            total REAL NOT NULL
+        )
+        """
+    )
+    order_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(orders)").fetchall()
+    }
+    if "batch_id" not in order_columns:
+        conn.execute("ALTER TABLE orders ADD COLUMN batch_id INTEGER")
+
+
+def checkout_cart(items: list[dict]) -> dict:
+    """Atomically save all validated cart items as one demo order."""
+    if not items:
+        raise ValueError("Your cart is empty.")
+
+    quantities: dict[int, int] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Each cart item must be an object with a product ID and quantity.")
+        product_id = item.get("product_id")
+        quantity = item.get("quantity")
+        if (
+            isinstance(product_id, bool)
+            or not isinstance(product_id, int)
+            or isinstance(quantity, bool)
+            or not isinstance(quantity, int)
+            or not 1 <= quantity <= 99
+        ):
+            raise ValueError("Cart items must have a valid product ID and quantity from 1 to 99.")
+        quantities[product_id] = quantities.get(product_id, 0) + quantity
+        if quantities[product_id] > 99:
+            raise ValueError("A product quantity cannot exceed 99.")
+
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        ensure_order_schema(conn)
+
+        products = {}
+        for product_id in quantities:
+            row = conn.execute(
+                "SELECT name, price FROM products WHERE id = ?", (product_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Product with ID {product_id} is no longer available.")
+            products[product_id] = {"name": row[0], "price": row[1]}
+
+        total = sum(
+            products[product_id]["price"] * quantity
+            for product_id, quantity in quantities.items()
+        )
+        ordered_at = conn.execute("SELECT datetime('now')").fetchone()[0]
+        cursor = conn.execute(
+            "INSERT INTO order_batches (ordered_at, total) VALUES (?, ?)",
+            (ordered_at, total),
+        )
+        batch_id = cursor.lastrowid
+        for product_id, quantity in quantities.items():
+            product = products[product_id]
+            for _ in range(quantity):
+                conn.execute(
+                    """
+                    INSERT INTO orders
+                        (product_id, product_name, price, ordered_at, batch_id)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        product_id,
+                        product["name"],
+                        product["price"],
+                        ordered_at,
+                        batch_id,
+                    ),
+                )
+        conn.commit()
+        return {
+            "batch_id": batch_id,
+            "ordered_at": ordered_at,
+            "total": total,
+            "items": [
+                {
+                    "product_id": product_id,
+                    "name": products[product_id]["name"],
+                    "price": products[product_id]["price"],
+                    "quantity": quantity,
+                }
+                for product_id, quantity in quantities.items()
+            ],
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 @tool
@@ -148,10 +253,7 @@ def describe_product_image(image_path: str) -> str:
 # Agent
 # ---------------------------------------------------------------------------
 
-agent = create_agent(
-    tools=[search_products, get_rating, checkout, describe_product_image],
-    model=llm,
-    system_prompt=(
+SHOPPING_PROMPT = (
         "You are a helpful shopping assistant. Follow these rules strictly.\n\n"
         "IMAGE SEARCH — when the user provides an image path:\n"
         "1. Call describe_product_image with the path to identify the product.\n"
@@ -168,29 +270,47 @@ agent = create_agent(
         "   Always include (ID:X) so you can reference it later.\n"
         "5. If only one product qualifies, still show it in the list and ask: "
         "   'Would you like to order it? Just say yes or give me the number.'\n"
-        "6. Do NOT call checkout at this stage.\n\n"
-        "ORDERING — when the user confirms they want to buy (e.g. 'yes', 'sure', 'go ahead', "
+        "6. Do NOT call checkout while browsing.\n\n"
+)
+
+agent = create_agent(
+    tools=[search_products, get_rating, checkout, describe_product_image],
+    model=llm,
+    system_prompt=(
+        SHOPPING_PROMPT
+        + "ORDERING — when the user confirms they want to buy (e.g. 'yes', 'sure', 'go ahead', "
         "'order number 2', 'the first one', 'get me #3'):\n"
         "1. Look at your previous message to find the (ID:X) for the chosen product "
         "   (if only one was listed and the user says 'yes', use that product's ID).\n"
-        "2. Call checkout with that product_id (the number from (ID:X)).\n"
-        "3. Confirm the order to the user in plain text.\n\n"
-        "Never place an order unless the user explicitly confirms. "
-        "Never guess a product_id — always take it from the (ID:X) in your own previous message."
+        "2. Call checkout only after explicit user confirmation.\n"
+        "3. Confirm the result in plain text.\n\n"
+        "Never guess a product_id; take it from your previous product list."
+    ),
+)
+
+chat_agent = create_agent(
+    tools=[search_products, get_rating, describe_product_image],
+    model=llm,
+    system_prompt=(
+        SHOPPING_PROMPT
+        + "ORDERING — do not place orders or claim that an order was placed. "
+        "Tell the user to choose a listed product, add it to the cart, and confirm there."
     ),
 )
 
 if __name__ == "__main__":
-    result = agent.invoke(
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": (
-                        "I want to buy organic honey with 4.5+ rating and less than $20 price."
-                    ),
-                }
-            ]
-        }
-    )
-    print(result["messages"][-1].content)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    messages = []
+    print("Shopping assistant ready. Type 'exit' to quit.")
+
+    while True:
+        prompt = input("\nYou: ").strip()
+        if prompt.lower() in {"exit", "quit"}:
+            break
+        if not prompt:
+            continue
+
+        messages.append(HumanMessage(content=prompt))
+        result = agent.invoke({"messages": messages})
+        messages = result["messages"]
+        print(f"\nAssistant: {messages[-1].content}")

@@ -15,9 +15,15 @@ def create_database():
             category TEXT,
             price REAL,
             description TEXT,
-            is_organic INTEGER DEFAULT 0
+            is_organic INTEGER DEFAULT 0,
+            image_path TEXT
         )
     """)
+    product_columns = {
+        row[1] for row in cursor.execute("PRAGMA table_info(products)").fetchall()
+    }
+    if "image_path" not in product_columns:
+        cursor.execute("ALTER TABLE products ADD COLUMN image_path TEXT")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS reviews (
@@ -37,7 +43,20 @@ def create_database():
             product_name TEXT NOT NULL,
             price REAL NOT NULL,
             ordered_at TEXT NOT NULL DEFAULT (datetime('now')),
+            batch_id INTEGER,
             FOREIGN KEY (product_id) REFERENCES products(id)
+        )
+    """)
+    order_columns = {
+        row[1] for row in cursor.execute("PRAGMA table_info(orders)").fetchall()
+    }
+    if "batch_id" not in order_columns:
+        cursor.execute("ALTER TABLE orders ADD COLUMN batch_id INTEGER")
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS order_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ordered_at TEXT NOT NULL DEFAULT (datetime('now')),
+            total REAL NOT NULL
         )
     """)
 
@@ -82,7 +101,26 @@ def create_database():
         (31, "Organic Coconut Milk",         "dairy-alt",     3.99, "Full-fat organic coconut milk, great for curries",                   1),
         (32, "Soy Milk",                     "dairy-alt",     3.49, "Unsweetened soy milk, high protein",                                 0),
     ]
-    cursor.executemany("INSERT OR REPLACE INTO products VALUES (?, ?, ?, ?, ?, ?)", products)
+    product_images = {
+        **{product_id: "resources/honey.png" for product_id in range(1, 9)},
+        18: "resources/oats.png",
+        20: "resources/oats.png",
+    }
+    cursor.executemany(
+        """
+        INSERT INTO products
+            (id, name, category, price, description, is_organic, image_path)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            category = excluded.category,
+            price = excluded.price,
+            description = excluded.description,
+            is_organic = excluded.is_organic,
+            image_path = excluded.image_path
+        """,
+        [(*product, product_images.get(product[0])) for product in products],
+    )
 
     # Avg ratings (for reference):
     # Honey:      1→4.625✓  2→3.833  3→4.833($$)  4→3.5  5→4.625✓  6→4.167  7→4.75✓  8→4.0
