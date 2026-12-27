@@ -10,7 +10,11 @@ from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
 import shopping_agent
-from chat_selection import resolve_recommended_product
+from chat_selection import (
+    is_add_to_cart_request,
+    is_explicit_order_request,
+    resolve_recommended_product,
+)
 from category_art import CATEGORY_IMAGES, RESOURCE_DIR, category_image_data_uri
 
 
@@ -163,6 +167,8 @@ class ShoppingFeatureTests(unittest.TestCase):
 
     def test_chat_selection_adds_only_an_explicit_recommendation(self):
         choices = [1, 5, 7]
+        self.assertEqual(resolve_recommended_product("order 2", choices), 5)
+        self.assertEqual(resolve_recommended_product("order #2", choices), 5)
         self.assertEqual(resolve_recommended_product("order number 2", choices), 5)
         self.assertEqual(resolve_recommended_product("2", choices), 5)
         self.assertEqual(resolve_recommended_product("get me #3", choices), 7)
@@ -171,6 +177,106 @@ class ShoppingFeatureTests(unittest.TestCase):
         self.assertIsNone(resolve_recommended_product("tell me more", choices))
         self.assertIsNone(resolve_recommended_product("yes", choices))
         self.assertEqual(resolve_recommended_product("yes", [1]), 1)
+
+    def test_order_intent_requires_an_explicit_purchase_request(self):
+        self.assertTrue(is_explicit_order_request("order 2"))
+        self.assertTrue(is_explicit_order_request("buy the second one"))
+        self.assertTrue(is_explicit_order_request("yes"))
+        self.assertFalse(is_explicit_order_request("how do I order 2?"))
+        self.assertFalse(is_explicit_order_request("the second one"))
+        self.assertFalse(is_explicit_order_request("add it to my cart"))
+
+    def test_cart_intent_resolves_products_from_recommendations(self):
+        choices = [1, 5, 7]
+        self.assertTrue(is_add_to_cart_request("add #2 to my cart"))
+        self.assertEqual(resolve_recommended_product("add 2 to cart", choices), 5)
+        self.assertEqual(
+            resolve_recommended_product("add the second one to my cart", choices),
+            5,
+        )
+        self.assertEqual(resolve_recommended_product("add it to my cart", [5]), 5)
+        self.assertIsNone(resolve_recommended_product("add it to my cart", choices))
+
+    def test_chat_add_to_cart_request_adds_product_without_ordering(self):
+        conn = sqlite3.connect(self.test_db_path)
+        try:
+            before_count = conn.execute(
+                "SELECT COUNT(*) FROM orders WHERE product_id = 2"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+
+        app = self.make_app()
+        app.session_state["chat_messages"] = [
+            {
+                "role": "assistant",
+                "content": "#1. Wildflower Honey (ID:2)",
+                "recommendation_ids": [2],
+            }
+        ]
+        app.radio(key="navigation").set_value(
+            ":material/chat: AI assistant"
+        ).run(timeout=30)
+        app.chat_input[0].set_value("add it to my cart").run(timeout=30)
+
+        self.assertFalse(app.exception, str(app.exception))
+        self.assertEqual(app.session_state["cart"], {2: 1})
+        self.assertIn(
+            "Added **Wildflower Honey**",
+            app.session_state["chat_messages"][-1]["content"],
+        )
+        conn = sqlite3.connect(self.test_db_path)
+        try:
+            after_count = conn.execute(
+                "SELECT COUNT(*) FROM orders WHERE product_id = 2"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(after_count, before_count)
+
+    def test_chat_order_request_places_selected_product_directly(self):
+        conn = sqlite3.connect(self.test_db_path)
+        try:
+            before_count = conn.execute(
+                "SELECT COUNT(*) FROM orders WHERE product_id = 2"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+
+        app = self.make_app()
+        app.session_state["chat_messages"] = [
+            {
+                "role": "assistant",
+                "content": "#1. Wildflower Honey (ID:2)",
+                "recommendation_ids": [2],
+            }
+        ]
+        app.radio(key="navigation").set_value(
+            ":material/chat: AI assistant"
+        ).run(timeout=30)
+        app.chat_input[0].set_value("order 2").run(timeout=30)
+
+        self.assertFalse(app.exception, str(app.exception))
+        self.assertEqual(app.session_state["cart"], {})
+        self.assertEqual(app.session_state["last_recommendation_ids"], [])
+        self.assertIn(
+            "Demo order #",
+            app.session_state["chat_messages"][-1]["content"],
+        )
+        self.assertIn("Wildflower Honey", app.session_state["chat_messages"][-1]["content"])
+
+        conn = sqlite3.connect(self.test_db_path)
+        try:
+            after_count = conn.execute(
+                "SELECT COUNT(*) FROM orders WHERE product_id = 2"
+            ).fetchone()[0]
+            latest_total = conn.execute(
+                "SELECT total FROM order_batches ORDER BY id DESC LIMIT 1"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(after_count - before_count, 1)
+        self.assertAlmostEqual(latest_total, 12.99)
 
     def test_chat_recommendations_have_direct_add_to_cart_actions(self):
         app = self.make_app()

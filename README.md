@@ -6,7 +6,8 @@ A conversational AI shopping assistant that searches a local product catalog, re
 
 - Searchable, filterable catalog with price, category, rating, and organic filters
 - Compact, consistent product cards with original illustrations for every category, customer ratings, and written reviews
-- AI shopping recommendations with cart-aware product selection
+- AI shopping recommendations with natural-language cart additions such as `add #2 to cart`
+- Direct demo-order checkout from explicit AI chat commands such as `order #2`
 - Image upload search using an available vision model or a typed description fallback
 - Quantity-aware cart and explicit multi-item demo-order confirmation
 - Local order history, subtotals, and overview metrics
@@ -29,6 +30,8 @@ A conversational AI shopping assistant that searches a local product catalog, re
 Shopping_agent/
 ├── app.py               # Streamlit web interface
 ├── shopping_agent.py    # Agent, tools, and system prompt
+├── settings.py          # Environment-backed application settings
+├── .env.example         # Environment variable template
 ├── chat_selection.py    # Explicit product selection from assistant results
 ├── reviews_api.py       # Product rating queries
 ├── setup_db.py          # Creates and seeds the SQLite database
@@ -57,11 +60,17 @@ python -m venv .venv
 pip install python-dotenv langchain langchain-groq streamlit
 ```
 
-3. Create a `.env` file in the project directory:
+3. Create `.env` from the template and set your API keys:
 
-```dotenv
-GROQ_API_KEY=your_groq_api_key_here
+```powershell
+Copy-Item .env.example .env
 ```
+
+Set `GROQ_API_KEY` to your Groq key in `.env`. LangSmith tracing is disabled by
+default and is not required to run the shopping agent. To enable it later, set
+`LANGSMITH_TRACING=true` and `LANGCHAIN_TRACING_V2=true`, then add a valid
+`LANGSMITH_API_KEY`. The `.env` file is local and excluded from Git. Adjust the
+model, token, and database settings in `.env` as needed.
 
 4. Initialize the SQLite database:
 
@@ -87,7 +96,8 @@ Orders are demo records only; no payment is collected.
 
 Image searches work without a vision model when you type a short description of the
 uploaded product. To enable automatic image identification, set `GROQ_VISION_MODEL`
-in `.env` to a vision model available to your Groq account.
+in `.env` to an image-capable model available to your Groq account. The default is
+`qwen/qwen3.8-27b`, which supports image input on Groq.
 
 You can also run the agent in an interactive terminal:
 

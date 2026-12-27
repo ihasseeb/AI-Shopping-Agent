@@ -1,6 +1,26 @@
 import re
 
 
+def is_add_to_cart_request(prompt: str) -> bool:
+    """Return whether the user asked to put a recommendation in the cart."""
+    return bool(re.search(r"\b(?:add|put)\b", prompt.casefold()))
+
+
+def is_explicit_order_request(prompt: str) -> bool:
+    """Return whether the user explicitly asked to place an order."""
+    normalized = prompt.casefold().strip()
+    if re.search(
+        r"\b(?:place (?:an )?order|order(?:\s+(?:number|#|the|me|it|one)\b|\s*#?\s*\d)|buy|purchase|checkout|confirm)\b",
+        normalized,
+    ):
+        return True
+    return bool(
+        re.fullmatch(
+            r"(?:yes(?: please)?|go ahead|sure|do it|place it)", normalized
+        )
+    )
+
+
 def resolve_recommended_product(prompt: str, product_ids: list[int]) -> int | None:
     """Resolve an explicit chat selection against the latest recommendation list."""
     normalized = prompt.casefold().strip()
@@ -38,8 +58,16 @@ def resolve_recommended_product(prompt: str, product_ids: list[int]) -> int | No
         if product_id in product_ids:
             return product_id
 
+    add_numbered_choice = re.search(
+        r"\b(?:add|put)\s+(?:product\s+)?#?(\d+)\b", normalized
+    )
+    if add_numbered_choice:
+        position = int(add_numbered_choice.group(1))
+        if 1 <= position <= len(product_ids):
+            return product_ids[position - 1]
+
     numbered_choice = re.search(
-        r"(?:\b(?:number|option|product)\s*|#\s*)(\d+)\b", normalized
+        r"(?:\b(?:order|number|option|product)\s*|#\s*)(\d+)\b", normalized
     )
     if numbered_choice:
         position = int(numbered_choice.group(1))
@@ -50,4 +78,10 @@ def resolve_recommended_product(prompt: str, product_ids: list[int]) -> int | No
         r"(?:yes|yes please|confirm|go ahead|sure|buy it|order it)", normalized
     ):
         return product_ids[0] if len(product_ids) == 1 else None
+    if (
+        len(product_ids) == 1
+        and is_add_to_cart_request(normalized)
+        and re.search(r"\b(?:it|this|that|one)\b", normalized)
+    ):
+        return product_ids[0]
     return None

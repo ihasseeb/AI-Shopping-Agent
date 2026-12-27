@@ -5,21 +5,44 @@ import sqlite3
 import sys
 from typing import Optional
 
-from dotenv import load_dotenv
+from settings import (
+    DB_PATH,
+    GROQ_CHAT_MAX_TOKENS,
+    GROQ_CHAT_MODEL,
+    GROQ_CHAT_TEMPERATURE,
+    GROQ_VISION_MAX_TOKENS,
+    GROQ_VISION_MODEL,
+    GROQ_VISION_TEMPERATURE,
+)
+
 from langchain.agents import create_agent
 from langchain.tools import tool
 from langchain_core.messages import HumanMessage
 from langchain_groq import ChatGroq
+from pydantic import BaseModel
 
 from reviews_api import get_product_rating
 
-load_dotenv()
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "store.db")
+class ProductImageAttributes(BaseModel):
+    product_type: str
+    search_query: str
+    is_organic: bool | None
+    description: str
 
-llm = ChatGroq(model="qwen/qwen3.8-27b", temperature=0, max_tokens=800)
-vision_model = os.getenv("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct")
-vision_llm = ChatGroq(model=vision_model, temperature=0, max_tokens=300)
+
+llm = ChatGroq(
+    model=GROQ_CHAT_MODEL,
+    temperature=GROQ_CHAT_TEMPERATURE,
+    max_tokens=GROQ_CHAT_MAX_TOKENS,
+)
+vision_model = GROQ_VISION_MODEL
+vision_llm = ChatGroq(
+    model=vision_model,
+    temperature=GROQ_VISION_TEMPERATURE,
+    max_tokens=GROQ_VISION_MAX_TOKENS,
+)
+vision_attributes_llm = vision_llm.with_structured_output(ProductImageAttributes)
 
 
 # ---------------------------------------------------------------------------
@@ -245,8 +268,8 @@ def describe_product_image(image_path: str) -> str:
         },
     ])
 
-    response = vision_llm.invoke([message])
-    return response.content
+    response = vision_attributes_llm.invoke([message])
+    return response.model_dump_json()
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +292,7 @@ SHOPPING_PROMPT = (
         "   Add a blank line between each product entry for readability. "
         "   Always include (ID:X) so you can reference it later.\n"
         "5. If only one product qualifies, still show it in the list and ask: "
-        "   'Would you like to order it? Just say yes or give me the number.'\n"
+        "   'Would you like to order it? Say yes or order #1 to place the demo order.'\n"
         "6. Do NOT call checkout while browsing.\n\n"
 )
 
@@ -293,8 +316,9 @@ chat_agent = create_agent(
     model=llm,
     system_prompt=(
         SHOPPING_PROMPT
-        + "ORDERING — do not place orders or claim that an order was placed. "
-        "Tell the user to choose a listed product, add it to the cart, and confirm there."
+        + "ORDERING — explicit numbered order requests are handled by the shopping app. "
+        "If the user wants to order but has not identified a listed product, ask them "
+        "to choose a numbered result. Never claim an order was placed."
     ),
 )
 

@@ -4,9 +4,7 @@ aggregated rating information for products.
 """
 
 import sqlite3
-import os
-
-DB_PATH = os.path.join(os.path.dirname(__file__), "store.db")
+from settings import DB_PATH
 
 
 def get_product_rating(product_id: int) -> dict:

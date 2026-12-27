@@ -8,7 +8,11 @@ import tempfile
 
 import streamlit as st
 
-from chat_selection import resolve_recommended_product
+from chat_selection import (
+    is_add_to_cart_request,
+    is_explicit_order_request,
+    resolve_recommended_product,
+)
 from category_art import category_image_data_uri
 from shopping_agent import (
     DB_PATH,
@@ -796,8 +800,8 @@ def render_assistant(products_by_id):
     st.title("AI shopping assistant", icon=":material/chat:")
     st.write(
         "Describe what you need in your own words. The assistant can search products, "
-        "compare customer ratings, and add your selection to the cart. Orders always "
-        "need confirmation from the cart."
+        "compare customer ratings, and add products to the cart. Say “order #2” or "
+        "“buy it” to place an explicit demo order directly."
     )
 
     st.session_state.setdefault("chat_messages", [])
@@ -846,20 +850,68 @@ def render_assistant(products_by_id):
             st.markdown(prompt)
 
         with st.chat_message("assistant"):
+            previous_assistant_message = next(
+                (
+                    message
+                    for message in reversed(st.session_state.chat_messages[:-1])
+                    if message["role"] == "assistant"
+                    and message.get("recommendation_ids")
+                ),
+                None,
+            )
+            latest_recommendation_ids = (
+                previous_assistant_message.get("recommendation_ids", [])
+                if previous_assistant_message
+                else st.session_state.get("last_recommendation_ids", [])
+            )
             chosen_id = resolve_recommended_product(
-                prompt, st.session_state.get("last_recommendation_ids", [])
+                prompt, latest_recommendation_ids
             )
             if chosen_id is not None:
                 product = products_by_id[chosen_id]
-                add_to_cart(chosen_id)
+                if is_add_to_cart_request(prompt):
+                    add_to_cart(chosen_id)
+                    response = (
+                        f"Added **{product['name']}** (${product['price']:.2f}) to your cart. "
+                        "You can keep shopping or open Cart to review and confirm your demo order."
+                    )
+                elif is_explicit_order_request(prompt):
+                    try:
+                        order = checkout_cart(
+                            [{"product_id": chosen_id, "quantity": 1}]
+                        )
+                        item = order["items"][0]
+                        response = (
+                            f"Demo order #{order['batch_id']} confirmed: "
+                            f"1 × {item['name']} — ${item['price']:.2f}. "
+                            f"Total: ${order['total']:.2f}."
+                        )
+                    except (ValueError, sqlite3.Error) as exc:
+                        st.session_state.chat_error = str(exc)
+                        st.error("The order could not be completed.")
+                        st.caption(str(exc))
+                        response = None
+                    if previous_assistant_message:
+                        previous_assistant_message["recommendation_ids"] = []
+                    st.session_state.last_recommendation_ids = []
+                else:
+                    response = (
+                        f"Selected **{product['name']}** (${product['price']:.2f}). "
+                        "Say “add it to my cart” to add it, or “order #1” to place a demo order."
+                    )
+                if response:
+                    st.session_state.chat_messages.append(
+                        {"role": "assistant", "content": response}
+                    )
+                    st.markdown(response)
+            elif is_add_to_cart_request(prompt):
                 response = (
-                    f"Added **{product['name']}** (${product['price']:.2f}) to your cart. "
-                    "Review the cart and confirm there to place the demo order."
+                    "Which recommendation should I add? Say “add #2 to cart” "
+                    "or “add the second one to my cart.”"
                 )
                 st.session_state.chat_messages.append(
                     {"role": "assistant", "content": response}
                 )
-                st.session_state.last_recommendation_ids = []
                 st.markdown(response)
             else:
                 try:
@@ -966,10 +1018,23 @@ def render_image_search(products_by_id, reviews_by_product):
             }
         except Exception as exc:
             st.error("Image search could not be completed.")
-            st.caption(
-                f"Check that your GROQ_VISION_MODEL is available to this Groq account "
-                f"(currently configured: {vision_model})."
-            )
+            if "api.smith.langchain.com" in str(exc) and "403" in str(exc):
+                st.caption(
+                    "LangSmith rejected the tracing API key (403 Forbidden). "
+                    "Replace LANGSMITH_API_KEY in .env with a valid key from "
+                    "your LangSmith account. This is separate from Groq vision access."
+                )
+            elif isinstance(exc, json.JSONDecodeError):
+                st.caption(
+                    "The vision model returned a response that was not valid JSON. "
+                    "Try again or enter a short product description to search by text."
+                )
+            else:
+                st.caption(
+                    f"Check that GROQ_VISION_MODEL is an image-capable model available "
+                    f"to this Groq account (currently configured: {vision_model}). "
+                    "You can also describe the product above and search by text."
+                )
             st.caption(str(exc))
         finally:
             if image_path and os.path.exists(image_path):
